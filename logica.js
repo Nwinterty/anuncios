@@ -234,9 +234,36 @@ export function listaSino(avisos, dados) {
   });
 }
 
-export function textoSino(n) {
-  if (!n) return 'Avisos: nenhuma falha';
-  return n === 1 ? 'Avisos: 1 falha de envio' : `Avisos: ${n} falhas de envio`;
+export function textoSino(n, d = 0) {
+  const f = n ? (n === 1 ? '1 falha de envio' : `${n} falhas de envio`) : '';
+  const q = d ? (d === 1 ? '1 dúvida dos robôs' : `${d} dúvidas dos robôs`) : '';
+  if (!f && !q) return 'Avisos: nenhuma falha';
+  return 'Avisos: ' + [f, q].filter(Boolean).join(' e ');
+}
+
+// ---------- Dúvidas dos robôs (fase 4): estado '' = aberta (no sininho), 'respondida' = esperando o robô ----------
+export const duvidasAbertas = duvidas => (duvidas || []).filter(d => d.estado === '');
+
+export const duvidasDe = (mlbs, duvidas) => (duvidas || []).filter(d => d.estado !== 'resolvida' && mlbs.includes(d.mlb));
+
+export function textoTipoDuvida(t) { return { erro: 'Erro', problema: 'Problema' }[t] || 'Dúvida'; }
+
+export function textoSeloDuvidas(n) { return !n ? '' : n === 1 ? '? 1 dúvida' : `? ${n} dúvidas`; }
+
+export function listaDuvidasSino(duvidas, dados) {
+  const fams = listaFamilias(dados, []);
+  return duvidasAbertas(duvidas).map(d => {
+    let onde = 'Geral', aqui = d.mlb === 'geral';
+    if (d.mlb !== 'geral') {
+      const fam = fams.find(f => f.mlbs.includes(d.mlb));
+      if (!fam) aqui = true;  // anúncio fora da lista (novo ou número errado): responde na própria janela
+      const a = fam && fam.anuncios.find(x => x.mlb === d.mlb);
+      const c = a && d.atributo && (a.campos || []).find(x => x.id === d.atributo);
+      onde = (fam ? [fam.titulo || d.mlb, fam.mlbs.length > 1 ? `Versão ${fam.mlbs.indexOf(d.mlb) + 1}` : null, c ? c.nome : d.atributo]
+        : [d.mlb, d.atributo]).filter(Boolean).join(' · ');
+    }
+    return { id: d.id, mlb: d.mlb, atributo: d.atributo, texto: textoTipoDuvida(d.tipo) + ': ' + d.texto, onde, aqui };
+  });
 }
 
 // O que vai no pedido de envio de um anúncio: rascunhos gravados (não os já pedidos), antes → depois.
@@ -268,6 +295,8 @@ export function textoErro(codigo) {
     sem_servidor: 'A página ainda não está ligada ao servidor.',
     estado: 'Este pedido já foi enviado ou recusado.',
     pedido: 'Este pedido não existe mais. Toque em Atualizar.',
+    duvida: 'Esta dúvida não existe mais. Toque em Atualizar.',
+    resposta: 'Escreva a resposta.',
   }[codigo] || 'Deu erro. Tente de novo.';
 }
 

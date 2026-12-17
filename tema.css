@@ -105,7 +105,7 @@ h2{font-size:19px;margin:18px 0 6px}
 #sino{position:relative;font-size:20px}
 #sino .n:not(:empty){position:absolute;top:2px;right:0;background:#ff3b30;color:#fff;font-size:12px;font-weight:700;border-radius:999px;padding:1px 6px;line-height:1.3}
 .aviso-sino{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:transparent;color:var(--txt);font-weight:400;border-radius:0;padding:12px 0;border-top:1px solid var(--linha)}
-.aviso-sino:first-of-type{border-top:0}
+.card>h2+.aviso-sino,.card>.peq+.aviso-sino,.sino-sub+.aviso-sino{border-top:0}
 .aviso-sino .onde{display:block;margin-top:2px}
 .x{color:var(--verm);font-weight:800}
 .campo.falhou{border-color:var(--verm);border-left-width:5px}
@@ -119,3 +119,12 @@ button.reenvio{margin-top:10px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 .marca-logo{height:18px;width:auto;max-width:48px;margin:0 8px 0 2px;vertical-align:middle;object-fit:contain}
+.q{color:var(--amarelo);font-weight:800}
+.sino-sub{font-size:17px;margin:14px 0 2px}
+.cresce{flex:1;min-width:0}
+.resposta{display:flex;gap:8px;align-items:flex-end;margin-top:8px}
+.resposta textarea{min-height:48px}
+.resposta button{flex:none}
+.duvidas .duvida{border-top:1px solid var(--linha);padding:10px 0}
+.duvidas .duvida:first-of-type{border-top:0}
+.duvidas .duvida p{margin:6px 0}

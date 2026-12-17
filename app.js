@@ -2,12 +2,13 @@
 // A senha fica só na memória desta aba (some ao fechar ou recarregar). Nada é enviado ao Mercado Livre daqui:
 // "Pedir envio" só marca o pedido; "Aprovar envio" é o ok interno (igual ao ok no chat). O envio sai só quando o
 // operador avisa no chat e o Mac roda `nw enviar`. Falha de envio: aviso no sininho, X no campo e "Pedir reenvio".
-import { API as API_REAL } from './config.js';
+import { API as API_REAL } from './config.js?v=202612172200';
 import {
   juntarPartes, listaFamilias, textoSituacao, validarLocal, camposIguais, textoPedido,
   resumoEnvio, textoSeloCartao, textoErro, textoFaltam, textoStatus, editavel, listaFechada, opcaoJunto, textoResultado, textoSku,
   listaSino, textoSino, gruposDaAba, textoLimite, apareceNaBusca, NOTA_OCULTO,
-} from './logica.js';
+  duvidasAbertas, duvidasDe, listaDuvidasSino, textoTipoDuvida, textoSeloDuvidas,
+} from './logica.js?v=202612172200';
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
 const API = LOCAL ? '/api-teste' : API_REAL;  // teste local: backend/teste/servidor.mjs
@@ -31,7 +32,7 @@ const novoAparelho = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from
 const DISP = guardado('nw_aparelho') || (() => { const d = novoAparelho(); guardar('nw_aparelho', d); return d; })();
 
 let senha = guardado('nw_senha') || '';  // como no app da Toy: fica no aparelho até tocar em Sair ou a senha vencer
-const VAZIO = () => ({ dados: null, rascunhos: [], pedidos: [], avisos: [], gerado_em: '' });
+const VAZIO = () => ({ dados: null, rascunhos: [], pedidos: [], avisos: [], duvidas: [], gerado_em: '' });
 let estado = VAZIO();
 let aberto = null;  // { familia: cartão, aba: índice, mudar, grupos: {mlb: ids dos grupos abertos} }
 
@@ -64,7 +65,7 @@ async function post(acao, corpo = {}) {
 async function carregar() {
   const j = await post('listar');
   estado = { dados: juntarPartes(j.partes), rascunhos: j.rascunhos || [], pedidos: j.pedidos || [], avisos: j.avisos || [],
-    gerado_em: j.gerado_em };
+    duvidas: j.duvidas || [], gerado_em: j.gerado_em };
   if (aberto) {  // o cartão aberto volta com os dados novos
     const c = familias().find(x => x.mlbs[0] === aberto.familia.mlbs[0]);
     if (c) aberto.familia = c; else aberto = null;
@@ -86,25 +87,34 @@ function topo(titulo, { voltar = false, logado = true } = {}) {
   $('titulo').textContent = titulo; $('voltar').hidden = !voltar; $('sair').hidden = !logado; $('sino').hidden = !logado;
 }
 
-// ---------- Sininho: falhas de envio que ainda não foram vistas (avisos do servidor) ----------
+// ---------- Sininho: falhas de envio não vistas + dúvidas dos robôs sem resposta ----------
 function pintarSino() {
-  const n = estado.avisos.length, b = $('sino');
-  b.querySelector('.n').textContent = n ? String(n) : '';
-  b.setAttribute('aria-label', textoSino(n));
+  const n = estado.avisos.length, d = duvidasAbertas(estado.duvidas).length, b = $('sino');
+  b.querySelector('.n').textContent = n + d ? String(n + d) : '';
+  b.setAttribute('aria-label', textoSino(n, d));
 }
 $('sino').onclick = () => abrirSino();
 
 function abrirSino() {
   const itens = listaSino(estado.avisos, estado.dados);
+  const duvs = listaDuvidasSino(estado.duvidas, estado.dados);
   const fechar = () => { m.remove(); };
   const m = h('div', { class: 'modal', onclick: e => { if (e.target === m) fechar(); } },
     h('div', { class: 'card', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Avisos' },
       h('h2', {}, 'Avisos'),
-      !itens.length && h('p', { class: 'sub' }, 'Nenhuma falha de envio.'),
+      !itens.length && !duvs.length && h('p', { class: 'sub' }, 'Nenhuma falha de envio e nenhuma dúvida.'),
       itens.length > 0 && h('p', { class: 'peq' }, 'Toque no aviso para abrir o anúncio. O valor continua gravado.'),
       itens.map(it => h('button', { type: 'button', class: 'aviso-sino', onclick: () => { fechar(); verAviso(it); } },
         h('span', { class: 'x', 'aria-hidden': 'true' }, '✕'),
         h('span', {}, h('b', {}, it.texto), h('span', { class: 'peq onde' }, it.onde)))),
+      duvs.length > 0 && h('h3', { class: 'sino-sub' }, 'Dúvidas dos robôs'),
+      duvs.map(it => it.aqui
+        ? h('div', { class: 'aviso-sino' }, h('span', { class: 'q', 'aria-hidden': 'true' }, '?'),
+            h('span', { class: 'cresce' }, h('b', {}, it.texto), h('span', { class: 'peq onde' }, it.onde),
+              caixaResposta(it.id, () => { fechar(); abrirSino(); })))
+        : h('button', { type: 'button', class: 'aviso-sino', onclick: () => { fechar(); verDuvida(it); } },
+            h('span', { class: 'q', 'aria-hidden': 'true' }, '?'),
+            h('span', {}, h('b', {}, it.texto), h('span', { class: 'peq onde' }, it.onde)))),
       h('div', { class: 'acoes' }, h('button', { type: 'button', class: 'sec', onclick: fechar }, 'Fechar'))));
   $('aviso').hidden = true;
   document.body.append(m);
@@ -119,6 +129,55 @@ async function verAviso(it) {
   if (!aberto) history.pushState({ anuncio: 1 }, '');
   aberto = { familia: c, aba: c.mlbs.indexOf(it.mlb), mudar: new Set(), grupos: {}, abrirCampo: it.atributo };
   telaAnuncio(true);
+}
+
+// Toque numa dúvida do sininho: abre o anúncio na versão dela (o bloco de dúvidas fica no topo).
+function verDuvida(it) {
+  const c = familias().find(f => f.mlbs.includes(it.mlb));
+  if (!c) { avisar('Este anúncio não está na lista agora.'); return; }
+  if (!aberto) history.pushState({ anuncio: 1 }, '');
+  aberto = { familia: c, aba: c.mlbs.indexOf(it.mlb), mudar: new Set(), grupos: {} };
+  telaAnuncio(true);
+}
+
+// Caixa "Responder": grava a resposta; a dúvida sai do sininho e o robô lê pelo Mac (nw duvidas).
+const respostasDigitadas = {};  // o texto ainda não enviado sobrevive quando a tela é remontada
+function caixaResposta(id, depois) {
+  const t = h('textarea', { rows: '2', maxlength: '2000', 'aria-label': 'Sua resposta', placeholder: 'Sua resposta',
+    oninput: () => { respostasDigitadas[id] = t.value; } });
+  t.value = respostasDigitadas[id] || '';
+  const b = h('button', { type: 'button', onclick: async () => {
+    const resposta = t.value.trim();
+    if (!resposta) { avisar(textoErro('resposta')); return; }
+    b.disabled = true;
+    try { await post('responder_duvida', { id, resposta }); delete respostasDigitadas[id]; await carregar(); avisar('Resposta gravada.'); depois(); }
+    catch (x) {
+      b.disabled = false;
+      if (x.message !== 'saiu') avisar(x.message === 'estado' ? 'Esta dúvida já foi resolvida. Toque em Atualizar.' : textoErro(x.message));
+    }
+  } }, 'Responder');
+  return h('div', { class: 'resposta' }, t, b);
+}
+
+// Bloco "Dúvidas dos robôs" no topo do anúncio: as de todas as versões da família.
+function blocoDuvidas(fam) {
+  const ds = duvidasDe(fam.mlbs, estado.duvidas);
+  if (!ds.length) return null;
+  const varios = fam.mlbs.length > 1;
+  const nome = d => {
+    const a = fam.anuncios.find(x => x.mlb === d.mlb);
+    const c = a && d.atributo && (a.campos || []).find(x => x.id === d.atributo);
+    return [varios ? `Versão ${fam.mlbs.indexOf(d.mlb) + 1}` : null, c ? c.nome : d.atributo || null].filter(Boolean).join(' · ');
+  };
+  return h('div', { class: 'card duvidas' },
+    h('h2', {}, 'Dúvidas dos robôs'),
+    ds.map(d => h('div', { class: 'duvida' },
+      h('div', {}, h('span', { class: 'selo ' + (d.tipo === 'duvida' ? 'esp' : 'falta') }, textoTipoDuvida(d.tipo)),
+        ' ', h('span', { class: 'peq' }, [nome(d), quando(d.em)].filter(Boolean).join(' · '))),
+      h('p', {}, d.texto),
+      d.estado === 'respondida'
+        ? h('p', { class: 'peq' }, 'Sua resposta: ', h('b', {}, d.resposta), ' · Esperando o robô.')
+        : caixaResposta(d.id, () => telaAnuncio()))));
 }
 
 // ---------- Entrar ----------
@@ -157,6 +216,8 @@ function telaLista() {
         h('span', { class: 'tit' }, c.titulo || c.mlbs[0]),
         h('span', { class: 'meta' },  // uma linha: o mais importante primeiro (falha, o que falta)
           c.falhas > 0 && h('span', { class: 'selo falta' }, '✕ ' + (c.falhas === 1 ? '1 falha' : `${c.falhas} falhas`)),
+          textoSeloDuvidas(duvidasAbertas(duvidasDe(c.mlbs, estado.duvidas)).length) &&
+            h('span', { class: 'selo esp' }, textoSeloDuvidas(duvidasAbertas(duvidasDe(c.mlbs, estado.duvidas)).length)),
           h('span', { class: 'selo ' + (c.incompleto || c.faltam ? 'falta' : 'ok') }, textoFaltam(c)),
           h('span', { class: 'resto' }, [  // o resto em texto simples; o que não cabe termina em "…"
             c.status !== 'active' && textoStatus(c.status), c.mlbs.length > 1 && `${c.mlbs.length} versões`,
@@ -211,6 +272,7 @@ function telaAnuncio(doTopo = false) {
   topo('Anúncio', { voltar: true });
   montar(
     msgTopo && h('p', { class: 'card erro', role: 'alert' }, msgTopo),
+    blocoDuvidas(fam),
     barraEnvio(fam),
     pedidosEsperando(fam),
     varios && h('div', { class: 'abas', role: 'tablist' }, fam.anuncios.map((x, i) =>
