@@ -118,4 +118,4 @@ button.reenvio{margin-top:10px}
 @media (min-width:900px){main{padding-top:20px}.cartao{padding:10px 12px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
-.marca-logo{height:22px;width:auto;margin-right:8px;vertical-align:middle}
+.marca-logo{height:18px;width:auto;max-width:48px;margin:0 8px 0 2px;vertical-align:middle;object-fit:contain}
