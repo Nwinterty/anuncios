@@ -4,9 +4,9 @@
 // operador avisa no chat e o Mac roda `nw enviar`. Falha de envio: aviso no sininho, X no campo e "Pedir reenvio".
 import { API as API_REAL } from './config.js';
 import {
-  juntarPartes, listaFamilias, camposDaAba, textoSituacao, validarLocal, camposIguais, textoPedido,
+  juntarPartes, listaFamilias, textoSituacao, validarLocal, camposIguais, textoPedido,
   resumoEnvio, textoSeloCartao, textoErro, textoFaltam, textoStatus, editavel, listaFechada, opcaoJunto, textoResultado, textoSku,
-  listaSino, textoSino,
+  listaSino, textoSino, gruposDaAba, textoLimite, apareceNaBusca, NOTA_OCULTO,
 } from './logica.js';
 
 const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -33,7 +33,7 @@ const DISP = guardado('nw_aparelho') || (() => { const d = novoAparelho(); guard
 let senha = '';
 const VAZIO = () => ({ dados: null, rascunhos: [], pedidos: [], avisos: [], gerado_em: '' });
 let estado = VAZIO();
-let aberto = null;  // { familia: cartão, aba: índice, mudar }
+let aberto = null;  // { familia: cartão, aba: índice, mudar, grupos: {mlb: ids dos grupos abertos} }
 
 const quando = iso => {
   const d = new Date(iso);
@@ -117,7 +117,7 @@ async function verAviso(it) {
   const c = familias().find(f => f.mlbs.includes(it.mlb));
   if (!c) { avisar('Este anúncio não está na lista agora.'); return; }
   if (!aberto) history.pushState({ anuncio: 1 }, '');
-  aberto = { familia: c, aba: c.mlbs.indexOf(it.mlb), mudar: new Set() };
+  aberto = { familia: c, aba: c.mlbs.indexOf(it.mlb), mudar: new Set(), grupos: {}, abrirCampo: it.atributo };
   telaAnuncio(true);
 }
 
@@ -155,13 +155,13 @@ function telaLista() {
       h('img', { class: 'foto', src: c.foto || '', alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' }),
       h('span', { class: 'info' },
         h('span', { class: 'tit' }, c.titulo || c.mlbs[0]),
-        h('span', { class: 'selos' },
+        h('span', { class: 'meta' },  // uma linha: o mais importante primeiro (falha, o que falta)
+          c.falhas > 0 && h('span', { class: 'selo falta' }, '✕ ' + (c.falhas === 1 ? '1 falha' : `${c.falhas} falhas`)),
           h('span', { class: 'selo ' + (c.incompleto || c.faltam ? 'falta' : 'ok') }, textoFaltam(c)),
-          c.status !== 'active' && h('span', { class: 'selo' }, textoStatus(c.status)),
-          c.mlbs.length > 1 && h('span', { class: 'selo' }, `${c.mlbs.length} versões`),
-          c.gravados > 0 && h('span', { class: 'selo esp' }, quantos(c.gravados)),
-          c.pedidos > 0 && h('span', { class: 'selo esp' }, textoSeloCartao(c)),
-          c.falhas > 0 && h('span', { class: 'selo falta' }, '✕ ' + (c.falhas === 1 ? '1 falha de envio' : `${c.falhas} falhas de envio`)))))),
+          h('span', { class: 'resto' }, [  // o resto em texto simples; o que não cabe termina em "…"
+            c.status !== 'active' && textoStatus(c.status), c.mlbs.length > 1 && `${c.mlbs.length} versões`,
+            c.pedidos > 0 && textoSeloCartao(c), c.gravados > 0 && quantos(c.gravados),
+          ].filter(Boolean).join(' · ')))))),
     h('button', { type: 'button', class: 'sec largo', onclick: atualizar }, 'Atualizar'),
   );
 }
@@ -172,7 +172,7 @@ async function atualizar() {
 }
 
 function abrir(c) {
-  aberto = { familia: c, aba: 0, mudar: new Set() };
+  aberto = { familia: c, aba: 0, mudar: new Set(), grupos: {} };
   history.pushState({ anuncio: 1 }, '');
   telaAnuncio(true);
 }
@@ -197,7 +197,15 @@ function telaAnuncio(doTopo = false) {
   const fam = aberto.familia, varios = fam.anuncios.length > 1;
   const a = fam.anuncios[Math.min(aberto.aba, fam.anuncios.length - 1)];
   const iguais = camposIguais(fam.anuncios);
-  const campos = camposDaAba(a, estado.rascunhos, estado.pedidos);
+  const grupos = gruposDaAba(a, estado.rascunhos, estado.pedidos);
+  const total = grupos.reduce((n, g) => n + g.campos.length, 0);
+  // abertos de cada versão: na 1ª vez, os que a lógica abre (Faltam e o grupo com falha); depois, o que a pessoa tocou
+  const abertos = aberto.grupos[a.mlb] || (aberto.grupos[a.mlb] = new Set(grupos.filter(g => g.aberto).map(g => g.id)));
+  if (aberto.abrirCampo) {  // veio do sininho: abre o grupo do campo que falhou
+    const g = grupos.find(x => x.campos.some(c => c.id === aberto.abrirCampo));
+    if (g) abertos.add(g.id);
+    aberto.abrirCampo = null;
+  }
   const sku = textoSku(a);
   const msgTopo = aberto.msgTopo; aberto.msgTopo = null;  // mensagem aparece uma vez
   topo('Anúncio', { voltar: true });
@@ -214,12 +222,24 @@ function telaAnuncio(doTopo = false) {
         sku && h('div', { class: 'peq' }, 'SKU: ', h('b', {}, sku.sku)))),
     sku && sku.aviso && h('p', { class: 'nota' }, sku.aviso),
     a.faltam_incompleto && h('p', { class: 'nota' }, 'A contagem pode estar incompleta: uma leitura do Mercado Livre falhou.'),
-    h('h2', {}, `Todos os campos (${campos.length})`),
-    campos.length > 0 && h('p', { class: 'sub' }, 'Os que faltam vêm primeiro.'),
-    !campos.length && h('p', { class: 'sub' }, 'Nada para mostrar aqui.'),
-    campos.map(c => cartaoCampo(fam, a, c, varios && iguais.has(c.id))),
+    !total && h('p', { class: 'sub' }, 'Nada para mostrar aqui.'),
+    total > 0 && grupos.map(g => grupoCampos(fam, a, g, varios, iguais, abertos)),
   );
   window.scrollTo(0, doTopo ? 0 : y);
+}
+
+// Grupo da tela do anúncio: o título (com a contagem) abre e fecha a lista.
+function grupoCampos(fam, a, g, varios, iguais, abertos) {
+  const abre = abertos.has(g.id), lista = 'g-' + g.id;
+  return h('section', { class: 'grupo' + (abre ? ' on' : '') },
+    h('button', { type: 'button', class: 'grupo-bt', 'aria-expanded': String(abre), 'aria-controls': lista,
+      onclick: () => { if (abre) abertos.delete(g.id); else abertos.add(g.id); telaAnuncio(); } },
+      h('span', { class: 'seta-g', 'aria-hidden': 'true' }, abre ? '▾' : '▸'),
+      h('span', { class: 'nome-g' }, g.titulo),
+      h('span', { class: 'n-g' + (g.id === 'faltam' && g.campos.length ? ' falta' : '') }, String(g.campos.length))),
+    abre && h('div', { id: lista },
+      !g.campos.length && h('p', { class: 'sub vazio-g' }, 'Nenhum campo aqui.'),
+      g.campos.map(c => cartaoCampo(fam, a, c, varios && iguais.has(c.id)))));
 }
 
 function barraEnvio(fam) {
@@ -335,13 +355,21 @@ function classeSituacao(s) { return s === 'preenchido' ? 'selo ok' : s === 'so_l
 function cartaoCampo(fam, a, c, igual) {
   const pode = editavel(c), emPedido = c.estadoRascunho === 'pedido';
   const id = 'v-' + a.mlb + '-' + c.id;
+  const chave = a.mlb + ':' + c.id;
+  const fechado = pode && c.situacao === 'preenchido' && !c.estadoRascunho && !aberto.mudar.has(chave);
+  const prio = c.prioridade || {};
+  // o grupo já diz a situação; o selo fica só para o obrigatório (no grupo Faltam)
   const partes = [
     h('div', { class: 'topo-campo' }, h('h3', {}, c.falhou && h('span', { class: 'x', 'aria-label': 'Falha de envio' }, '✕ '), c.nome),
-      h('span', { class: classeSituacao(c.situacao) }, textoSituacao(c.situacao))),
-    h('p', { class: 'hoje' }, 'Hoje: ', c.valor_hoje ? h('b', {}, c.valor_hoje) : h('span', { class: 'sub' }, 'vazio')),
+      c.situacao === 'obrigatorio_vazio' && h('span', { class: classeSituacao(c.situacao) }, textoSituacao(c.situacao)),
+      apareceNaBusca(c) && h('span', { class: 'selo busca' }, 'Aparece na busca')),
+    h('div', { class: 'hoje' + (fechado ? ' com-bt' : '') }, h('span', { class: 'hoje-v' }, 'Hoje: ', c.valor_hoje ? h('b', {}, c.valor_hoje) : h('span', { class: 'sub' }, 'vazio')),
+      fechado && h('button', { type: 'button', class: 'sec mudar', onclick: () => { aberto.mudar.add(chave); telaAnuncio(); } }, 'Mudar')),
     c.explicacao && h('p', { class: 'expl sub' }, c.explicacao),
     c.nota && h('p', { class: 'nota' }, c.nota),
-    c.oculto && !c.so_ver && h('p', { class: 'peq' }, 'Não aparece na tela do Mercado Livre.'),
+    prio.nota && prio.nota !== c.nota && h('p', { class: 'peq' }, prio.nota),
+    c.oculto && !c.so_ver && h('p', { class: 'peq' }, NOTA_OCULTO),
+    (fechado || !pode) && prio.limite_util && h('p', { class: 'peq' }, textoLimite(c)),
   ];
   if (c.pedido && !['pedido', 'aprovado', 'cancelado'].includes(c.pedido.estado)) {
     const cls = c.pedido.estado === 'enviado' ? 'ok' : 'ruim';
@@ -354,11 +382,7 @@ function cartaoCampo(fam, a, c, igual) {
     if (c.so_ver) partes.push(h('p', { class: 'peq' }, 'O SKU não muda por aqui.'));
     return h('div', { class: cls }, partes);
   }
-  const chave = a.mlb + ':' + c.id;
-  if (c.situacao === 'preenchido' && !c.estadoRascunho && !aberto.mudar.has(chave)) {  // já preenchido: só abre se quiser mudar
-    partes.push(h('button', { type: 'button', class: 'sec largo', onclick: () => { aberto.mudar.add(chave); telaAnuncio(); } }, 'Mudar'));
-    return h('div', { class: cls }, partes);
-  }
+  if (fechado) return h('div', { class: cls }, partes);  // já preenchido: só abre se quiser mudar ("Mudar")
   const msg = aberto.msgCampo && aberto.msgCampo.chave === chave ? aberto.msgCampo : null;
   if (msg) aberto.msgCampo = null;  // mensagem aparece uma vez
   const desejado = msg ? msg.valor : c.desejado;  // depois de uma falha, o que foi digitado continua na caixa
@@ -374,7 +398,7 @@ function cartaoCampo(fam, a, c, igual) {
     if (lista) partes.push(h('datalist', { id: lista }, c.aceitos.map(v => h('option', { value: v }))));
   }
   const limites = [];
-  if (c.max && !listaFechada(c)) limites.push(`Até ${c.max} letras.`);
+  if (textoLimite(c)) limites.push(textoLimite(c));
   if (c.unidades && c.unidades.length) limites.push('Medidas: ' + c.unidades.join(', ') + '.');
   if (!listaFechada(c) && c.aceitos && c.aceitos.length) limites.push('Toque na caixa para ver sugestões.');
   partes.push(h('label', { for: id }, 'Valor que você quer'), caixa, limites.length > 0 && h('p', { class: 'peq' }, limites.join(' ')));

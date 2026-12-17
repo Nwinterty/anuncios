@@ -1,6 +1,8 @@
 // Regras puras da tela dos anúncios (sem página, sem rede). Testes: logica.test.mjs.
 // Dados publicados: {anuncios:[{mlb, titulo, foto, status, familia, sku, sku_trocar, campos, faltam, faltam_incompleto}]}
 // (nw/montar.py). Fase 2: todos os campos da categoria, sem filtro; cada versão (MLB) com os próprios valores.
+// Fase 3: a tela do anúncio em 4 grupos (gruposDaAba), cada grupo na ordem da prioridade de indexação
+// (campo.prioridade, de nw/prioridade.json; sem ela, a ordem de sempre).
 
 const FALTA = ['vazio', 'obrigatorio_vazio'];
 const ORDEM = { obrigatorio_vazio: 0, vazio: 1, preenchido: 2, so_leitura: 3 };
@@ -104,6 +106,58 @@ export function camposDaAba(anuncio, rascunhos, pedidos) {
   }
   const chave = c => (faltando(c) ? 0 : 10) + (ORDEM[c.situacao] ?? 9);
   return saida.map((c, i) => [c, i]).sort((x, y) => chave(x[0]) - chave(y[0]) || x[1] - y[1]).map(x => x[0]);
+}
+
+// ---------- Fase 3: grupos da tela do anúncio ----------
+export const GRUPOS = [
+  { id: 'faltam', titulo: 'Faltam' },
+  { id: 'sugestao', titulo: 'Preenchidos com sugestão de mudança' },
+  { id: 'preenchidos', titulo: 'Preenchidos' },
+  { id: 'so_ver', titulo: 'O Mercado Livre não deixa mudar' },
+];
+
+export const NOTA_OCULTO = 'Não aparece no formulário do Mercado Livre. Depois de preenchido, aparece na ficha do produto, no começo.';
+
+// Campo já saído de camposDaAba (tem desejado e estadoRascunho). Sugestão = proposta nossa ou rascunho
+// (gravado ou em pedido) com valor diferente do de hoje num campo preenchido.
+export function grupoDoCampo(c) {
+  if (!editavel(c)) return 'so_ver';
+  if (faltando(c)) return 'faltam';
+  const sugere = !!c.estadoRascunho && String(c.desejado ?? '').trim() !== ''
+    && String(c.desejado ?? '') !== String(c.valor_hoje ?? '');
+  return sugere ? 'sugestao' : 'preenchidos';
+}
+
+const ordemDe = c => {
+  const o = c.prioridade && c.prioridade.ordem;
+  return Number.isInteger(o) ? o : Infinity;
+};
+
+// Ordem da prioridade de indexação; sem ordem vai depois; empate fica na ordem de entrada. Não mexe na lista.
+export function ordenarPorPrioridade(campos) {
+  return (campos || []).map((c, i) => [c, i]).sort((x, y) => (ordemDe(x[0]) - ordemDe(y[0])) || x[1] - y[1]).map(x => x[0]);
+}
+
+// Os 4 grupos, sempre nesta ordem (grupo vazio também vem, com 0). Começa aberto: "Faltam" e o grupo que
+// tem campo cujo último envio falhou (X).
+export function gruposDaAba(anuncio, rascunhos, pedidos) {
+  const campos = camposDaAba(anuncio, rascunhos, pedidos);
+  return GRUPOS.map(g => {
+    const meus = ordenarPorPrioridade(campos.filter(c => grupoDoCampo(c) === g.id));
+    return { ...g, aberto: g.id === 'faltam' || meus.some(c => c.falhou), campos: meus };
+  });
+}
+
+export const apareceNaBusca = c => !!(c && c.prioridade && c.prioridade.indexa === 'sim');
+
+// Linha do tamanho: letras que contam na busca (prioridade.limite_util) ao lado do máximo do Mercado Livre.
+export function textoLimite(c) {
+  const util = c.prioridade && Number.isInteger(c.prioridade.limite_util) ? c.prioridade.limite_util : null;
+  const max = c.max && !listaFechada(c) ? c.max : null;
+  if (util && max) return `Até ${util} letras contam na busca. O Mercado Livre aceita até ${max}.`;
+  if (util) return `Até ${util} letras contam na busca.`;
+  if (max) return `Até ${max} letras.`;
+  return null;
 }
 
 export function textoSituacao(s) {
