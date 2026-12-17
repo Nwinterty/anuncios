@@ -30,7 +30,7 @@ function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 const novoAparelho = () => (crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''));
 const DISP = guardado('nw_aparelho') || (() => { const d = novoAparelho(); guardar('nw_aparelho', d); return d; })();
 
-let senha = '';
+let senha = guardado('nw_senha') || '';  // como no app da Toy: fica no aparelho até tocar em Sair ou a senha vencer
 const VAZIO = () => ({ dados: null, rascunhos: [], pedidos: [], avisos: [], gerado_em: '' });
 let estado = VAZIO();
 let aberto = null;  // { familia: cartão, aba: índice, mudar, grupos: {mlb: ids dos grupos abertos} }
@@ -74,7 +74,7 @@ async function carregar() {
 
 const familias = () => listaFamilias(estado.dados, estado.rascunhos, estado.pedidos);
 
-function sair() { senha = ''; estado = VAZIO(); aberto = null; pintarSino(); }
+function sair() { senha = ''; guardar('nw_senha', ''); try { localStorage.removeItem('nw_senha'); } catch (e) {} estado = VAZIO(); aberto = null; pintarSino(); }
 $('sair').onclick = () => { sair(); telaEntrar(); };
 $('voltar').onclick = () => { if (history.state && history.state.anuncio) history.back(); else telaLista(); };
 window.addEventListener('popstate', () => {
@@ -133,7 +133,7 @@ function telaEntrar(msg = '') {
     if (!s) { erro.textContent = 'Digite a senha.'; return; }
     bt.disabled = true; bt.textContent = 'Entrando…'; erro.textContent = '';
     senha = s;
-    try { await carregar(); telaLista(); } catch (x) {
+    try { await carregar(); guardar('nw_senha', senha); telaLista(); } catch (x) {
       if (x.message === 'saiu') return;
       senha = ''; erro.textContent = textoErro(x.message); bt.disabled = false; bt.textContent = 'Entrar';
     }
@@ -437,4 +437,6 @@ function cartaoCampo(fam, a, c, igual) {
   return h('div', { class: cls }, partes);
 }
 
-telaEntrar();
+// Senha guardada: entra direto; se ela venceu ou mudou, o post() já leva de volta a "Entrar" com o motivo.
+if (senha) carregar().then(telaLista).catch(x => { if (x.message !== 'saiu') { senha = ''; telaEntrar(textoErro(x.message)); } });
+else telaEntrar();
